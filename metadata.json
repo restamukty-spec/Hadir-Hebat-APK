@@ -1,0 +1,8 @@
+{
+  "name": "Hadir Hebat",
+  "description": "Aplikasi absensi sekolah berbasis lokasi dan pengenalan wajah terintegrasi Gerakan 7 Kebiasaan Anak Indonesia Hebat (G7KAIH) untuk Admin, Wali Kelas, Guru BK, dan Siswa.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

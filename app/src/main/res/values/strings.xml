@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Hadir Hebat</string>
+    <string name="app_tagline">Absensi Wajah, Lokasi &amp; G7KAIH</string>
+    <string name="sign_in_with_google">Masuk dengan Google</string>
+    <string name="sign_out">Keluar</string>
+    <string name="error_generic">Terjadi kesalahan. Silakan coba lagi.</string>
+    <string name="error_camera_permission">Izin kamera diperlukan untuk pemindaian wajah dan dokumentasi kegiatan.</string>
+    <string name="error_location_permission">Izin lokasi diperlukan untuk memverifikasi area sekolah saat presensi.</string>
+</resources>

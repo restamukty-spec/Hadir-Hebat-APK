@@ -1,0 +1,1150 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default-Deny Catch-All)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email is string &&
+             request.auth.token.email.size() >= 5;
+    }
+
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedEmail() && userEmail() == 'smpnegeri3ponggok@gmail.com';
+    }
+
+    // NOTE: Only invoke isSchoolAdmin() in single-doc get/create/update/delete, NEVER inside allow list.
+    function isSchoolAdmin() {
+      return isBootstrappedAdmin() ||
+             (isVerifiedEmail() &&
+              exists(/databases/$(database)/documents/school_config/main) &&
+              userEmail() in get(/databases/$(database)/documents/school_config/main).data.adminEmails);
+    }
+
+    // NOTE: Only invoke isSchoolBk() in single-doc get/create/update, NEVER inside allow list.
+    function isSchoolBk() {
+      return isVerifiedEmail() &&
+             exists(/databases/$(database)/documents/school_config/main) &&
+             userEmail() in get(/databases/$(database)/documents/school_config/main).data.bkEmails;
+    }
+
+    // NOTE: Only invoke isSchoolWali() in single-doc get/create/update, NEVER inside allow list.
+    function isSchoolWali() {
+      return isVerifiedEmail() &&
+             exists(/databases/$(database)/documents/school_config/main) &&
+             ('waliEmails' in get(/databases/$(database)/documents/school_config/main).data) &&
+             userEmail() in get(/databases/$(database)/documents/school_config/main).data.waliEmails;
+    }
+
+    // NOTE: Only invoke isSchoolLibrary() in single-doc get/create/update/delete, NEVER inside allow list.
+    function isSchoolLibrary() {
+      return isVerifiedEmail() &&
+             exists(/databases/$(database)/documents/school_config/main) &&
+             ('libraryEmails' in get(/databases/$(database)/documents/school_config/main).data) &&
+             userEmail() in get(/databases/$(database)/documents/school_config/main).data.libraryEmails;
+    }
+
+    function isStringBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isBoundedEmailList(list, maxLen) {
+      return list is list &&
+             list.size() <= maxLen &&
+             (list.size() == 0 || (list[0] is string && list[0].size() <= 150));
+    }
+
+    function isBoundedMenuList(list, maxLen) {
+      return list is list &&
+             list.size() <= maxLen &&
+             (list.size() == 0 || (list[0] is string && list[0].size() <= 120));
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // 3. Entity Validators
+    function isValidSchoolConfig(data) {
+      return isStringBounded(data.schoolName, 2, 120) &&
+             data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0 &&
+             data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0 &&
+             data.radiusMeters is int && data.radiusMeters >= 20 && data.radiusMeters <= 5000 &&
+             data.geofenceEnabled is bool &&
+             isStringBounded(data.regionName, 2, 80) &&
+             isStringBounded(data.subuhTime, 4, 8) &&
+             isStringBounded(data.dzuhurTime, 4, 8) &&
+             isStringBounded(data.asharTime, 4, 8) &&
+             isStringBounded(data.maghribTime, 4, 8) &&
+             isStringBounded(data.isyaTime, 4, 8) &&
+             (!('healthyMenuSelectionEnabled' in data) || data.healthyMenuSelectionEnabled is bool) &&
+             (!('healthyMealMenuOptions' in data) || isBoundedMenuList(data.healthyMealMenuOptions, 40)) &&
+             (!('dzuhurAttendanceEnabled' in data) || data.dzuhurAttendanceEnabled is bool) &&
+             (!('g7NotificationsEnabled' in data) || data.g7NotificationsEnabled is bool) &&
+             isStringBounded(data.ownerUid, 1, 128) &&
+             isStringBounded(data.ownerEmail, 5, 150) &&
+             isBoundedEmailList(data.adminEmails, 20) &&
+             isBoundedEmailList(data.bkEmails, 30) &&
+             (!('waliEmails' in data) || isBoundedEmailList(data.waliEmails, 50)) &&
+             (!('libraryEmails' in data) || isBoundedEmailList(data.libraryEmails, 30)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAccount(data) {
+      return isStringBounded(data.fullName, 2, 100) &&
+             (!('username' in data) || isStringBounded(data.username, 0, 50)) &&
+             (!('webPasswordHash' in data) || isStringBounded(data.webPasswordHash, 0, 220)) &&
+             (!('mustChangeCredentials' in data) || data.mustChangeCredentials is bool) &&
+             isStringBounded(data.email, 5, 150) &&
+             data.role in ['ADMIN', 'WALI_KELAS', 'GURU_BK', 'PERPUSTAKAAN', 'SISWA'] &&
+             isStringBounded(data.identityNumber, 0, 40) &&
+             isStringBounded(data.className, 0, 30) &&
+             isStringBounded(data.religion, 1, 30) &&
+             isStringBounded(data.gender, 1, 20) &&
+             data.faceEnrolled is bool &&
+             (!('faceEmbedding' in data) || (data.faceEmbedding is list && data.faceEmbedding.size() <= 128 && (data.faceEmbedding.size() == 0 || data.faceEmbedding[0] is number))) &&
+             (!('facePhotoBase64' in data) || isStringBounded(data.facePhotoBase64, 0, 60000)) &&
+             (!('faceUpdatedAt' in data) || data.faceUpdatedAt == null || isValidTimestamp(data.faceUpdatedAt)) &&
+             (!('barcodeValue' in data) || isStringBounded(data.barcodeValue, 0, 64)) &&
+             (!('studentCardEnabled' in data) || data.studentCardEnabled is bool) &&
+             (!('studentCardUpdatedAt' in data) || data.studentCardUpdatedAt == null || isValidTimestamp(data.studentCardUpdatedAt)) &&
+             data.active is bool &&
+             isStringBounded(data.waliKelasEmail, 0, 150) &&
+             isBoundedEmailList(data.bkEmails, 30) &&
+             isBoundedEmailList(data.adminEmails, 20) &&
+             (!('libraryEmails' in data) || isBoundedEmailList(data.libraryEmails, 30)) &&
+             isStringBounded(data.createdByUid, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAttendanceRecord(data) {
+      return isStringBounded(data.studentAccountId, 1, 128) &&
+             isStringBounded(data.studentName, 2, 100) &&
+             isStringBounded(data.studentEmail, 5, 150) &&
+             isStringBounded(data.studentNisn, 0, 40) &&
+             isStringBounded(data.className, 1, 30) &&
+             isStringBounded(data.dateKey, 10, 10) &&
+             isStringBounded(data.monthKey, 7, 7) &&
+             data.status in ['HADIR', 'IZIN', 'SAKIT', 'ALPHA'] &&
+             isStringBounded(data.checkInTimeWib, 0, 10) &&
+             (!('checkOutTimeWib' in data) || (data.checkOutTimeWib is string && data.checkOutTimeWib.size() <= 10)) &&
+             (!('dzuhurTimeWib' in data) || isStringBounded(data.dzuhurTimeWib, 0, 10)) &&
+             (!('dzuhurOnTime' in data) || data.dzuhurOnTime is bool) &&
+             data.faceMatchScore is number && data.faceMatchScore >= 0.0 && data.faceMatchScore <= 1.0 &&
+             data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0 &&
+             data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0 &&
+             data.distanceMeters is number && data.distanceMeters >= 0.0 && data.distanceMeters <= 1000000.0 &&
+             data.withinRadius is bool &&
+             isStringBounded(data.recordedByUid, 1, 128) &&
+             isStringBounded(data.recordedByName, 1, 100) &&
+             isStringBounded(data.notes, 0, 300) &&
+             isStringBounded(data.waliKelasEmail, 0, 150) &&
+             isBoundedEmailList(data.bkEmails, 30) &&
+             isBoundedEmailList(data.adminEmails, 20) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLeaveRequest(data) {
+      return isStringBounded(data.studentAccountId, 1, 128) &&
+             isStringBounded(data.studentName, 2, 100) &&
+             isStringBounded(data.studentEmail, 5, 150) &&
+             isStringBounded(data.className, 1, 30) &&
+             data.leaveType in ['IZIN', 'SAKIT', 'DISPENSASI', 'LAINNYA'] &&
+             isStringBounded(data.startDate, 10, 10) &&
+             isStringBounded(data.endDate, 10, 10) &&
+             isStringBounded(data.reason, 3, 500) &&
+             (!('attachmentBase64' in data) || isStringBounded(data.attachmentBase64, 0, 200000)) &&
+             data.status in ['MENUNGGU', 'DISETUJUI', 'DITOLAK'] &&
+             isStringBounded(data.reviewedByName, 0, 100) &&
+             isStringBounded(data.reviewNote, 0, 300) &&
+             isStringBounded(data.waliKelasEmail, 0, 150) &&
+             isBoundedEmailList(data.bkEmails, 30) &&
+             isBoundedEmailList(data.adminEmails, 20) &&
+             isStringBounded(data.createdByUid, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidG7Log(data) {
+      return data.studentAccountId is string && data.studentAccountId.size() >= 1 && data.studentAccountId.size() <= 128 &&
+             data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 100 &&
+             data.studentEmail is string && data.studentEmail.size() >= 5 && data.studentEmail.size() <= 150 &&
+             data.className is string && data.className.size() >= 1 && data.className.size() <= 30 &&
+             data.religion is string && data.religion.size() >= 1 && data.religion.size() <= 30 &&
+             data.dateKey is string && data.dateKey.size() == 10 &&
+             data.monthKey is string && data.monthKey.size() == 7 &&
+             data.wakeUpDone is bool &&
+             data.worshipDone is bool &&
+             data.exerciseDone is bool &&
+             data.mealBreakfastDone is bool &&
+             data.mealLunchDone is bool &&
+             data.mealDinnerDone is bool &&
+             data.studyDone is bool &&
+             data.studySubject is string && data.studySubject.size() <= 100 &&
+             data.studyTimeWib is string && data.studyTimeWib.size() <= 10 &&
+             data.studyOnTime is bool &&
+             (!('libraryVisitDone' in data) || data.libraryVisitDone is bool) &&
+             (!('libraryVisitTimeWib' in data) || (data.libraryVisitTimeWib is string && data.libraryVisitTimeWib.size() <= 10)) &&
+             (!('libraryVisitRecordedBy' in data) || (data.libraryVisitRecordedBy is string && data.libraryVisitRecordedBy.size() <= 100)) &&
+             (!('libraryBorrowedBookTitle' in data) || (data.libraryBorrowedBookTitle is string && data.libraryBorrowedBookTitle.size() <= 150)) &&
+             (!('libraryBorrowedTimeWib' in data) || (data.libraryBorrowedTimeWib is string && data.libraryBorrowedTimeWib.size() <= 10)) &&
+             data.communityDone is bool &&
+             data.communityActivity is string && data.communityActivity.size() <= 200 &&
+             data.communityPhotoBase64 is string && data.communityPhotoBase64.size() <= 102400 &&
+             data.sleepDone is bool &&
+             data.completedCount is int && data.completedCount >= 0 && data.completedCount <= 7 &&
+             data.waliKelasEmail is string && data.waliKelasEmail.size() <= 150 &&
+             isBoundedEmailList(data.bkEmails, 30) &&
+             isBoundedEmailList(data.adminEmails, 20) &&
+             (!('libraryEmails' in data) || isBoundedEmailList(data.libraryEmails, 30)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFcmToken(data) {
+      return isStringBounded(data.uid, 1, 128) &&
+             isStringBounded(data.userEmail, 5, 150) &&
+             isStringBounded(data.studentAccountId, 0, 128) &&
+             isStringBounded(data.studentName, 1, 100) &&
+             data.role == 'SISWA' &&
+             isStringBounded(data.className, 0, 30) &&
+             isStringBounded(data.religion, 1, 30) &&
+             isStringBounded(data.fcmToken, 10, 512) &&
+             data.notificationsEnabled is bool &&
+             data.topics is list && data.topics.size() <= 10 &&
+             (data.topics.size() == 0 || (data.topics[0] is string && data.topics[0].size() <= 80)) &&
+             isStringBounded(data.subuhTime, 4, 8) &&
+             isStringBounded(data.dzuhurTime, 4, 8) &&
+             isStringBounded(data.asharTime, 4, 8) &&
+             isStringBounded(data.maghribTime, 4, 8) &&
+             isStringBounded(data.isyaTime, 4, 8) &&
+             isStringBounded(data.wakeWindowWib, 4, 20) &&
+             isStringBounded(data.breakfastWindowWib, 4, 20) &&
+             isStringBounded(data.lunchWindowWib, 4, 20) &&
+             isStringBounded(data.dinnerWindowWib, 4, 20) &&
+             isStringBounded(data.sleepWindowWib, 4, 20) &&
+             isStringBounded(data.waliKelasEmail, 0, 150) &&
+             isBoundedEmailList(data.bkEmails, 30) &&
+             isBoundedEmailList(data.adminEmails, 20) &&
+             isStringBounded(data.platform, 1, 20) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidG7KaihMessage(data) {
+      return isStringBounded(data.studentAccountId, 1, 128) &&
+             isStringBounded(data.studentName, 2, 100) &&
+             isStringBounded(data.studentEmail, 5, 150) &&
+             isStringBounded(data.className, 1, 30) &&
+             isStringBounded(data.dateKey, 10, 10) &&
+             isStringBounded(data.senderUid, 1, 128) &&
+             isStringBounded(data.senderName, 1, 100) &&
+             isStringBounded(data.senderEmail, 5, 150) &&
+             data.senderRole in ['ADMIN', 'WALI_KELAS', 'GURU_BK'] &&
+             isStringBounded(data.title, 2, 120) &&
+             isStringBounded(data.body, 3, 600) &&
+             data.pendingHabits is list && data.pendingHabits.size() <= 10 &&
+             (data.pendingHabits.size() == 0 || (data.pendingHabits[0] is string && data.pendingHabits[0].size() <= 60)) &&
+             data.readByStudent is bool &&
+             isStringBounded(data.readAtTimeWib, 0, 10) &&
+             isStringBounded(data.waliKelasEmail, 0, 150) &&
+             isBoundedEmailList(data.bkEmails, 30) &&
+             isBoundedEmailList(data.adminEmails, 20) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNameCorrectionRequest(data) {
+      return isStringBounded(data.studentAccountId, 1, 128) &&
+             isStringBounded(data.currentFullName, 2, 100) &&
+             isStringBounded(data.requestedFullName, 2, 100) &&
+             isStringBounded(data.studentEmail, 5, 150) &&
+             isStringBounded(data.studentNisn, 0, 40) &&
+             isStringBounded(data.className, 0, 30) &&
+             isStringBounded(data.documentType, 2, 60) &&
+             isStringBounded(data.documentPhotoBase64, 20, 220000) &&
+             data.status in ['MENUNGGU', 'DISETUJUI', 'DITOLAK'] &&
+             isStringBounded(data.reviewedByName, 0, 100) &&
+             isStringBounded(data.reviewNote, 0, 300) &&
+             isBoundedEmailList(data.adminEmails, 20) &&
+             isStringBounded(data.createdByUid, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFaceDevice(data) {
+      return isStringBounded(data.name, 2, 80) &&
+             isStringBounded(data.deviceCode, 2, 64) &&
+             data.protocol in ['LOCAL_WEBHOOK', 'LAN_HTTP_POLL', 'WEBSOCKET', 'CLOUD_BRIDGE', 'USB_HID'] &&
+             isStringBounded(data.locationLabel, 0, 100) &&
+             isStringBounded(data.endpointUrl, 0, 240) &&
+             isStringBounded(data.authTokenHash, 16, 128) &&
+             isStringBounded(data.tokenHint, 0, 24) &&
+             data.directionMode in ['AUTO_SCHEDULE', 'DATANG', 'PULANG'] &&
+             data.autoRecordAttendance is bool &&
+             data.autoEnrollFace is bool &&
+             data.active is bool &&
+             data.onlineStatus in ['CONNECTED', 'READY', 'OFFLINE', 'ERROR'] &&
+             isStringBounded(data.lastHeartbeatWib, 0, 25) &&
+             isStringBounded(data.lastEventSummary, 0, 240) &&
+             isBoundedEmailList(data.adminEmails, 20) &&
+             isStringBounded(data.createdByUid, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDeviceFaceEvent(data) {
+      return isStringBounded(data.deviceId, 1, 128) &&
+             isStringBounded(data.deviceName, 1, 80) &&
+             data.eventType in ['ATTENDANCE', 'FACE_ENROLL', 'HEARTBEAT'] &&
+             isStringBounded(data.studentNisn, 0, 40) &&
+             isStringBounded(data.studentAccountId, 0, 128) &&
+             isStringBounded(data.studentName, 0, 100) &&
+             isStringBounded(data.className, 0, 30) &&
+             data.direction in ['DATANG', 'PULANG'] &&
+             data.confidenceScore is number && data.confidenceScore >= 0.0 && data.confidenceScore <= 1.0 &&
+             (!('facePhotoBase64' in data) || isStringBounded(data.facePhotoBase64, 0, 60000)) &&
+             (!('faceEmbedding' in data) || (data.faceEmbedding is list && data.faceEmbedding.size() <= 128 && (data.faceEmbedding.size() == 0 || data.faceEmbedding[0] is number))) &&
+             isStringBounded(data.eventTimeWib, 0, 20) &&
+             isStringBounded(data.dateKey, 10, 10) &&
+             data.processStatus in ['PENDING', 'PROCESSED', 'FAILED'] &&
+             isStringBounded(data.processMessage, 0, 300) &&
+             isStringBounded(data.sourceProtocol, 0, 40) &&
+             isBoundedEmailList(data.adminEmails, 20) &&
+             isStringBounded(data.createdByUid, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLibraryBook(data) {
+      return isStringBounded(data.bookCode, 1, 50) &&
+             isStringBounded(data.title, 2, 150) &&
+             isStringBounded(data.publisher, 1, 120) &&
+             data.stock is int && data.stock >= 0 && data.stock <= 10000 &&
+             data.active is bool &&
+             data.schoolId == 'main' &&
+             isBoundedEmailList(data.libraryEmails, 30) &&
+             isBoundedEmailList(data.adminEmails, 20) &&
+             isStringBounded(data.createdByUid, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBookLoan(data) {
+      return isStringBounded(data.bookId, 1, 128) &&
+             isStringBounded(data.bookCode, 1, 50) &&
+             isStringBounded(data.bookTitle, 2, 150) &&
+             isStringBounded(data.bookPublisher, 1, 120) &&
+             isStringBounded(data.studentAccountId, 1, 128) &&
+             isStringBounded(data.studentName, 2, 100) &&
+             isStringBounded(data.studentEmail, 5, 150) &&
+             isStringBounded(data.studentNisn, 0, 40) &&
+             isStringBounded(data.className, 0, 30) &&
+             isStringBounded(data.loanDateKey, 10, 10) &&
+             isStringBounded(data.loanTimeWib, 0, 10) &&
+             isStringBounded(data.monthKey, 7, 7) &&
+             isStringBounded(data.borrowNote, 0, 300) &&
+             data.status in ['MENUNGGU', 'DISETUJUI', 'DIPINJAM', 'DIKEMBALIKAN', 'DITOLAK'] &&
+             data.bookTaken is bool &&
+             isStringBounded(data.takenDateKey, 0, 10) &&
+             isStringBounded(data.takenTimeWib, 0, 10) &&
+             data.bookReturned is bool &&
+             isStringBounded(data.returnedDateKey, 0, 10) &&
+             isStringBounded(data.returnedTimeWib, 0, 10) &&
+             isStringBounded(data.reviewedByName, 0, 100) &&
+             isStringBounded(data.reviewNote, 0, 300) &&
+             isStringBounded(data.returnedConfirmedByName, 0, 100) &&
+             isBoundedEmailList(data.libraryEmails, 30) &&
+             isBoundedEmailList(data.adminEmails, 20) &&
+             isStringBounded(data.createdByUid, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             (
+               (data.status == 'MENUNGGU' && !data.bookTaken && !data.bookReturned) ||
+               (data.status == 'DISETUJUI' && !data.bookTaken && !data.bookReturned) ||
+               (data.status == 'DIPINJAM' && data.bookTaken && !data.bookReturned) ||
+               (data.status == 'DIKEMBALIKAN' && data.bookTaken && data.bookReturned) ||
+               (data.status == 'DITOLAK' && !data.bookTaken && !data.bookReturned)
+             );
+    }
+
+    // 4. Collection Rules
+
+    match /school_config/{configId} {
+      allow get: if isVerifiedEmail() && configId == 'main';
+      allow list: if false;
+      allow create: if isBootstrappedAdmin() &&
+                       configId == 'main' &&
+                       !exists(/databases/$(database)/documents/school_config/main) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().ownerEmail == userEmail() &&
+                       userEmail() in incoming().adminEmails &&
+                       incoming().keys().hasAll([
+                         'schoolName', 'latitude', 'longitude', 'radiusMeters', 'geofenceEnabled',
+                         'regionName', 'subuhTime', 'dzuhurTime', 'asharTime', 'maghribTime', 'isyaTime',
+                         'ownerUid', 'ownerEmail', 'adminEmails', 'bkEmails', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'schoolName', 'latitude', 'longitude', 'radiusMeters', 'geofenceEnabled',
+                         'regionName', 'subuhTime', 'dzuhurTime', 'asharTime', 'maghribTime', 'isyaTime',
+                         'wakeUpStartTime', 'wakeUpEndTime', 'wakeUpTimeLocked',
+                         'exerciseFreeTime', 'exerciseStartTime', 'exerciseEndTime',
+                         'mealTimeLocked', 'breakfastStartTime', 'breakfastEndTime',
+                         'lunchStartTime', 'lunchEndTime', 'dinnerStartTime', 'dinnerEndTime',
+                         'studyTimeLocked', 'studyStartTime', 'studyEndTime',
+                         'communityPhotoRequired',
+                         'sleepStartTime', 'sleepEndTime', 'sleepTimeLocked',
+                         'attendanceCheckInStartTime', 'attendanceCheckInEndTime',
+                         'attendanceCheckOutStartTime', 'attendanceCheckOutEndTime',
+                         'attendanceTimeLocked', 'g7NotificationsEnabled', 'dzuhurAttendanceEnabled',
+                         'healthyMenuSelectionEnabled', 'healthyMealMenuOptions',
+                         'ownerUid', 'ownerEmail', 'adminEmails', 'bkEmails', 'waliEmails', 'libraryEmails',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidSchoolConfig(incoming());
+
+      allow update: if isVerifiedEmail() &&
+                       configId == 'main' &&
+                       (userEmail() == 'smpnegeri3ponggok@gmail.com' || userEmail() in existing().adminEmails) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().ownerEmail == existing().ownerEmail &&
+                       incoming().createdAt == existing().createdAt &&
+                       'smpnegeri3ponggok@gmail.com' in incoming().adminEmails &&
+                       incoming().ownerEmail in incoming().adminEmails &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'schoolName', 'latitude', 'longitude', 'radiusMeters', 'geofenceEnabled',
+                         'regionName', 'subuhTime', 'dzuhurTime', 'asharTime', 'maghribTime', 'isyaTime',
+                         'wakeUpStartTime', 'wakeUpEndTime', 'wakeUpTimeLocked',
+                         'exerciseFreeTime', 'exerciseStartTime', 'exerciseEndTime',
+                         'mealTimeLocked', 'breakfastStartTime', 'breakfastEndTime',
+                         'lunchStartTime', 'lunchEndTime', 'dinnerStartTime', 'dinnerEndTime',
+                         'studyTimeLocked', 'studyStartTime', 'studyEndTime',
+                         'communityPhotoRequired',
+                         'sleepStartTime', 'sleepEndTime', 'sleepTimeLocked',
+                         'attendanceCheckInStartTime', 'attendanceCheckInEndTime',
+                         'attendanceCheckOutStartTime', 'attendanceCheckOutEndTime',
+                         'attendanceTimeLocked', 'g7NotificationsEnabled', 'dzuhurAttendanceEnabled',
+                         'healthyMenuSelectionEnabled', 'healthyMealMenuOptions',
+                         'adminEmails', 'bkEmails', 'waliEmails', 'libraryEmails', 'updatedAt'
+                       ]) &&
+                       isValidSchoolConfig(incoming());
+
+      allow update: if isVerifiedEmail() &&
+                       configId == 'main' &&
+                       (
+                         userEmail() in existing().bkEmails ||
+                         ('waliEmails' in existing() && userEmail() in existing().waliEmails)
+                       ) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['g7NotificationsEnabled', 'updatedAt']) &&
+                       incoming().g7NotificationsEnabled is bool &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isVerifiedEmail() &&
+                       configId == 'main' &&
+                       userEmail() in existing().bkEmails &&
+                       !(userEmail() in incoming().bkEmails) &&
+                       incoming().bkEmails.size() == existing().bkEmails.size() &&
+                       incoming().bkEmails.hasAll(existing().bkEmails.removeAll([userEmail()])) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['bkEmails', 'updatedAt']) &&
+                       isBoundedEmailList(incoming().bkEmails, 30) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isVerifiedEmail() &&
+                       configId == 'main' &&
+                       ('waliEmails' in existing()) &&
+                       userEmail() in existing().waliEmails &&
+                       !(userEmail() in incoming().waliEmails) &&
+                       incoming().waliEmails.size() == existing().waliEmails.size() &&
+                       incoming().waliEmails.hasAll(existing().waliEmails.removeAll([userEmail()])) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['waliEmails', 'updatedAt']) &&
+                       isBoundedEmailList(incoming().waliEmails, 50) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isVerifiedEmail() &&
+                       configId == 'main' &&
+                       ('libraryEmails' in existing()) &&
+                       userEmail() in existing().libraryEmails &&
+                       !(userEmail() in incoming().libraryEmails) &&
+                       incoming().libraryEmails.size() == existing().libraryEmails.size() &&
+                       incoming().libraryEmails.hasAll(existing().libraryEmails.removeAll([userEmail()])) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['libraryEmails', 'updatedAt']) &&
+                       isBoundedEmailList(incoming().libraryEmails, 30) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow delete: if false;
+    }
+
+    match /accounts/{accountId} {
+      allow get: if isVerifiedEmail() && isValidId(accountId) && (
+        isSchoolAdmin() ||
+        userEmail() in existing().adminEmails ||
+        userEmail() in existing().bkEmails ||
+        (('libraryEmails' in existing()) && userEmail() in existing().libraryEmails) ||
+        existing().waliKelasEmail == userEmail() ||
+        existing().email == userEmail()
+      );
+
+      allow list: if isVerifiedEmail() && (
+        isBootstrappedAdmin() ||
+        userEmail() in existing().adminEmails ||
+        userEmail() in existing().bkEmails ||
+        (('libraryEmails' in existing()) && userEmail() in existing().libraryEmails) ||
+        existing().waliKelasEmail == userEmail() ||
+        existing().email == userEmail()
+      );
+
+      allow create: if isSchoolAdmin() &&
+                       isValidId(accountId) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       (!('libraryEmails' in incoming()) || incoming().libraryEmails.size() == 0 || incoming().role == 'SISWA') &&
+                       incoming().keys().hasAll([
+                         'fullName', 'email', 'role', 'identityNumber', 'className', 'religion',
+                         'gender', 'faceEnrolled', 'active', 'waliKelasEmail', 'bkEmails',
+                         'adminEmails', 'createdByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'fullName', 'username', 'webPasswordHash', 'mustChangeCredentials', 'email', 'role', 'identityNumber', 'className', 'religion',
+                         'gender', 'faceEnrolled', 'faceEmbedding', 'facePhotoBase64', 'faceUpdatedAt',
+                         'barcodeValue', 'studentCardEnabled', 'studentCardUpdatedAt',
+                         'active', 'waliKelasEmail', 'bkEmails', 'adminEmails', 'libraryEmails',
+                         'createdByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidAccount(incoming());
+
+      allow update: if isVerifiedEmail() &&
+                       isValidId(accountId) &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (!('libraryEmails' in incoming()) || incoming().libraryEmails.size() == 0 || incoming().role == 'SISWA') &&
+                       isValidAccount(incoming()) &&
+                       (
+                         (isSchoolAdmin() &&
+                          (existing().email != 'smpnegeri3ponggok@gmail.com' ||
+                           (incoming().email == existing().email && incoming().role == 'ADMIN')) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'fullName', 'username', 'webPasswordHash', 'mustChangeCredentials', 'email', 'role', 'identityNumber', 'className', 'religion',
+                            'gender', 'faceEnrolled', 'faceEmbedding', 'facePhotoBase64', 'faceUpdatedAt',
+                            'barcodeValue', 'studentCardEnabled', 'studentCardUpdatedAt',
+                            'active', 'waliKelasEmail', 'bkEmails', 'adminEmails', 'libraryEmails', 'updatedAt'
+                          ])) ||
+                         (existing().email == userEmail() &&
+                          existing().active == true &&
+                          incoming().role == existing().role &&
+                          incoming().active == existing().active &&
+                          incoming().waliKelasEmail == existing().waliKelasEmail &&
+                          incoming().bkEmails == existing().bkEmails &&
+                          incoming().adminEmails == existing().adminEmails &&
+                          ((!('libraryEmails' in existing()) && !('libraryEmails' in incoming())) ||
+                           (('libraryEmails' in existing()) && ('libraryEmails' in incoming()) && incoming().libraryEmails == existing().libraryEmails)) &&
+                          (
+                            (existing().role in ['WALI_KELAS', 'GURU_BK', 'PERPUSTAKAAN'] &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'fullName', 'identityNumber', 'facePhotoBase64', 'username', 'webPasswordHash', 'mustChangeCredentials', 'email', 'updatedAt'
+                             ])) ||
+                            (existing().role == 'ADMIN' &&
+                             (existing().email != 'smpnegeri3ponggok@gmail.com' || incoming().email == existing().email) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'username', 'webPasswordHash', 'mustChangeCredentials', 'email', 'updatedAt'
+                             ])) ||
+                            (existing().role == 'SISWA' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'username', 'webPasswordHash', 'mustChangeCredentials', 'email', 'updatedAt'
+                             ]))
+                          ))
+                       );
+
+      allow delete: if isSchoolAdmin() &&
+                       isValidId(accountId) &&
+                       existing().email != 'smpnegeri3ponggok@gmail.com';
+    }
+
+    match /attendance_records/{recordId} {
+      allow get: if isVerifiedEmail() && isValidId(recordId) && (
+        isSchoolAdmin() ||
+        userEmail() in existing().adminEmails ||
+        userEmail() in existing().bkEmails ||
+        existing().waliKelasEmail == userEmail() ||
+        existing().studentEmail == userEmail()
+      );
+
+      allow list: if isVerifiedEmail() && (
+        isBootstrappedAdmin() ||
+        userEmail() in existing().adminEmails ||
+        userEmail() in existing().bkEmails ||
+        existing().waliKelasEmail == userEmail() ||
+        existing().studentEmail == userEmail()
+      );
+
+      allow create: if (isSchoolAdmin() ||
+                        (isVerifiedEmail() &&
+                         (incoming().waliKelasEmail == userEmail() ||
+                          (isSchoolBk() && incoming().status in ['IZIN', 'SAKIT'])))) &&
+                       isValidId(recordId) &&
+                       incoming().recordedByUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'studentAccountId', 'studentName', 'studentEmail', 'studentNisn', 'className',
+                         'dateKey', 'monthKey', 'status', 'checkInTimeWib', 'faceMatchScore',
+                         'latitude', 'longitude', 'distanceMeters', 'withinRadius',
+                         'recordedByUid', 'recordedByName', 'notes', 'waliKelasEmail',
+                         'bkEmails', 'adminEmails', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'studentAccountId', 'studentName', 'studentEmail', 'studentNisn', 'className',
+                         'dateKey', 'monthKey', 'status', 'checkInTimeWib', 'checkOutTimeWib',
+                         'dzuhurTimeWib', 'dzuhurOnTime', 'faceMatchScore',
+                         'latitude', 'longitude', 'distanceMeters', 'withinRadius',
+                         'recordedByUid', 'recordedByName', 'notes', 'waliKelasEmail',
+                         'bkEmails', 'adminEmails', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidAttendanceRecord(incoming());
+
+      allow update: if isVerifiedEmail() &&
+                       isValidId(recordId) &&
+                       isValidAttendanceRecord(incoming()) &&
+                       incoming().studentAccountId == existing().studentAccountId &&
+                       incoming().studentEmail == existing().studentEmail &&
+                       incoming().dateKey == existing().dateKey &&
+                       incoming().monthKey == existing().monthKey &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isSchoolAdmin() ||
+                         ((existing().waliKelasEmail == userEmail() ||
+                           (isSchoolBk() && incoming().status in ['IZIN', 'SAKIT'])) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'recordedByUid', 'recordedByName', 'updatedAt']))
+                       );
+
+      allow delete: if isSchoolAdmin() && isValidId(recordId);
+    }
+
+    match /leave_requests/{requestId} {
+      allow get: if isVerifiedEmail() && isValidId(requestId) && (
+        isSchoolAdmin() ||
+        userEmail() in existing().adminEmails ||
+        userEmail() in existing().bkEmails ||
+        existing().waliKelasEmail == userEmail() ||
+        existing().studentEmail == userEmail()
+      );
+
+      allow list: if isVerifiedEmail() && (
+        isBootstrappedAdmin() ||
+        userEmail() in existing().adminEmails ||
+        userEmail() in existing().bkEmails ||
+        existing().waliKelasEmail == userEmail() ||
+        existing().studentEmail == userEmail()
+      );
+
+      allow create: if isVerifiedEmail() &&
+                       isValidId(requestId) &&
+                       (isSchoolAdmin() || incoming().studentEmail == userEmail()) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().status == 'MENUNGGU' &&
+                       incoming().keys().hasAll([
+                         'studentAccountId', 'studentName', 'studentEmail', 'className',
+                         'leaveType', 'startDate', 'endDate', 'reason', 'status',
+                         'reviewedByName', 'reviewNote', 'waliKelasEmail', 'bkEmails',
+                         'adminEmails', 'createdByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'studentAccountId', 'studentName', 'studentEmail', 'className',
+                         'leaveType', 'startDate', 'endDate', 'reason', 'attachmentBase64', 'status',
+                         'reviewedByName', 'reviewNote', 'waliKelasEmail', 'bkEmails',
+                         'adminEmails', 'createdByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidLeaveRequest(incoming());
+
+      allow update: if isVerifiedEmail() &&
+                       isValidId(requestId) &&
+                       isValidLeaveRequest(incoming()) &&
+                       incoming().studentAccountId == existing().studentAccountId &&
+                       incoming().studentEmail == existing().studentEmail &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isSchoolAdmin() ||
+                         ((existing().waliKelasEmail == userEmail() || userEmail() in existing().bkEmails || isSchoolBk()) &&
+                          existing().status == 'MENUNGGU' &&
+                          incoming().status in ['DISETUJUI', 'DITOLAK'] &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByName', 'reviewNote', 'updatedAt']))
+                       );
+
+      allow delete: if isValidId(requestId) && (
+        isSchoolAdmin() ||
+        (isVerifiedEmail() && existing().studentEmail == userEmail() && existing().status == 'MENUNGGU')
+      );
+    }
+
+    match /g7kaih_logs/{logId} {
+      allow get: if isVerifiedEmail() && isValidId(logId) && (
+        isSchoolAdmin() ||
+        userEmail() in existing().adminEmails ||
+        userEmail() in existing().bkEmails ||
+        (('libraryEmails' in existing()) && userEmail() in existing().libraryEmails) ||
+        existing().waliKelasEmail == userEmail() ||
+        existing().studentEmail == userEmail()
+      );
+
+      allow list: if isVerifiedEmail() && (
+        isBootstrappedAdmin() ||
+        userEmail() in existing().adminEmails ||
+        userEmail() in existing().bkEmails ||
+        (('libraryEmails' in existing()) && userEmail() in existing().libraryEmails) ||
+        existing().waliKelasEmail == userEmail() ||
+        existing().studentEmail == userEmail()
+      );
+
+      allow create: if isVerifiedEmail() &&
+                       isValidId(logId) &&
+                       (
+                         (incoming().studentEmail == userEmail() || isSchoolAdmin()) ||
+                         (isSchoolLibrary() &&
+                          ('libraryEmails' in incoming()) &&
+                          userEmail() in incoming().libraryEmails &&
+                          incoming().studyDone == true &&
+                          incoming().libraryVisitDone == true &&
+                          incoming().communityDone == false &&
+                          incoming().communityPhotoBase64 == '' &&
+                          incoming().wakeUpDone == false &&
+                          incoming().worshipDone == false &&
+                          incoming().exerciseDone == false &&
+                          incoming().mealBreakfastDone == false &&
+                          incoming().mealLunchDone == false &&
+                          incoming().mealDinnerDone == false &&
+                          incoming().sleepDone == false &&
+                          incoming().completedCount == 1)
+                       ) &&
+                       incoming().keys().hasOnly([
+                         'studentAccountId', 'studentName', 'studentEmail', 'className', 'religion',
+                         'dateKey', 'monthKey', 'wakeUpDone', 'wakeUpTimeWib', 'wakeUpOnTime',
+                         'worshipDone', 'worshipSubuhTime', 'worshipSubuhOnTime',
+                         'worshipDzuhurTime', 'worshipDzuhurOnTime', 'worshipDzuhurSource', 'worshipAsharTime', 'worshipAsharOnTime',
+                         'worshipMaghribTime', 'worshipMaghribOnTime', 'worshipIsyaTime', 'worshipIsyaOnTime',
+                         'worshipGeneralTime', 'worshipGeneralNote', 'exerciseDone', 'exerciseType',
+                         'exerciseTimeWib', 'mealBreakfastDone', 'mealLunchDone', 'mealDinnerDone',
+                         'mealMenuNote', 'studyDone', 'studyTimeWib', 'studySubject', 'studyOnTime',
+                         'libraryVisitDone', 'libraryVisitTimeWib', 'libraryVisitRecordedBy',
+                         'libraryBorrowedBookTitle', 'libraryBorrowedTimeWib',
+                         'communityDone', 'communityActivity', 'communityPhotoBase64', 'communityTimeWib',
+                         'sleepDone', 'sleepTimeWib', 'sleepOnTime', 'completedCount',
+                         'waliKelasEmail', 'bkEmails', 'adminEmails', 'libraryEmails', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidG7Log(incoming());
+
+      allow update: if isVerifiedEmail() &&
+                       isValidId(logId) &&
+                       (
+                         (existing().studentEmail == userEmail() || isSchoolAdmin()) ||
+                         (isSchoolLibrary() &&
+                          incoming().studyDone == true &&
+                          incoming().libraryVisitDone == true &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'studyDone', 'studyTimeWib', 'studySubject', 'studyOnTime',
+                            'libraryVisitDone', 'libraryVisitTimeWib', 'libraryVisitRecordedBy',
+                            'libraryEmails', 'completedCount', 'updatedAt'
+                          ]))
+                       ) &&
+                       incoming().studentAccountId == existing().studentAccountId &&
+                       incoming().studentEmail == existing().studentEmail &&
+                       incoming().dateKey == existing().dateKey &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidG7Log(incoming());
+
+      allow delete: if isSchoolAdmin() && isValidId(logId);
+    }
+
+    match /fcm_tokens/{uid} {
+      allow get: if isVerifiedEmail() && isValidId(uid) && (
+        request.auth.uid == uid ||
+        isSchoolAdmin() ||
+        userEmail() in existing().adminEmails ||
+        userEmail() in existing().bkEmails ||
+        existing().waliKelasEmail == userEmail()
+      );
+
+      allow list: if isVerifiedEmail() && (
+        isBootstrappedAdmin() ||
+        existing().uid == request.auth.uid ||
+        userEmail() in existing().adminEmails ||
+        userEmail() in existing().bkEmails ||
+        existing().waliKelasEmail == userEmail()
+      );
+
+      allow create: if isVerifiedEmail() &&
+                       isValidId(uid) &&
+                       request.auth.uid == uid &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().userEmail == userEmail() &&
+                       incoming().keys().hasAll([
+                         'uid', 'userEmail', 'studentAccountId', 'studentName', 'role',
+                         'className', 'religion', 'fcmToken', 'notificationsEnabled', 'topics',
+                         'subuhTime', 'dzuhurTime', 'asharTime', 'maghribTime', 'isyaTime',
+                         'wakeWindowWib', 'breakfastWindowWib', 'lunchWindowWib',
+                         'dinnerWindowWib', 'sleepWindowWib', 'waliKelasEmail',
+                         'bkEmails', 'adminEmails', 'platform', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'uid', 'userEmail', 'studentAccountId', 'studentName', 'role',
+                         'className', 'religion', 'fcmToken', 'notificationsEnabled', 'topics',
+                         'subuhTime', 'dzuhurTime', 'asharTime', 'maghribTime', 'isyaTime',
+                         'wakeWindowWib', 'breakfastWindowWib', 'lunchWindowWib',
+                         'dinnerWindowWib', 'sleepWindowWib', 'waliKelasEmail',
+                         'bkEmails', 'adminEmails', 'platform', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidFcmToken(incoming());
+
+      allow update: if isVerifiedEmail() &&
+                       isValidId(uid) &&
+                       request.auth.uid == uid &&
+                       incoming().uid == existing().uid &&
+                       incoming().userEmail == existing().userEmail &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidFcmToken(incoming());
+
+      allow delete: if isValidId(uid) && (
+        isSchoolAdmin() ||
+        (isVerifiedEmail() && request.auth.uid == uid)
+      );
+    }
+
+    match /g7kaih_messages/{messageId} {
+      allow get: if isVerifiedEmail() && isValidId(messageId) && (
+        isSchoolAdmin() ||
+        userEmail() in existing().adminEmails ||
+        userEmail() in existing().bkEmails ||
+        existing().waliKelasEmail == userEmail() ||
+        existing().studentEmail == userEmail()
+      );
+
+      allow list: if isVerifiedEmail() && (
+        isBootstrappedAdmin() ||
+        userEmail() in existing().adminEmails ||
+        userEmail() in existing().bkEmails ||
+        existing().waliKelasEmail == userEmail() ||
+        existing().studentEmail == userEmail()
+      );
+
+      allow create: if isVerifiedEmail() &&
+                       isValidId(messageId) &&
+                       incoming().senderUid == request.auth.uid &&
+                       incoming().senderEmail == userEmail() &&
+                       incoming().readByStudent == false &&
+                       incoming().readAtTimeWib == '' &&
+                       (
+                         (incoming().senderRole == 'ADMIN' && isSchoolAdmin()) ||
+                         (incoming().senderRole == 'WALI_KELAS' && incoming().waliKelasEmail == userEmail()) ||
+                         (incoming().senderRole == 'GURU_BK' && isSchoolBk())
+                       ) &&
+                       incoming().keys().hasOnly([
+                         'studentAccountId', 'studentName', 'studentEmail', 'className', 'dateKey',
+                         'senderUid', 'senderName', 'senderEmail', 'senderRole', 'title', 'body',
+                         'pendingHabits', 'readByStudent', 'readAtTimeWib', 'waliKelasEmail',
+                         'bkEmails', 'adminEmails', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidG7KaihMessage(incoming());
+
+      allow update: if isVerifiedEmail() &&
+                       isValidId(messageId) &&
+                       isValidG7KaihMessage(incoming()) &&
+                       incoming().studentAccountId == existing().studentAccountId &&
+                       incoming().studentEmail == existing().studentEmail &&
+                       incoming().senderUid == existing().senderUid &&
+                       incoming().senderEmail == existing().senderEmail &&
+                       incoming().dateKey == existing().dateKey &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isSchoolAdmin() ||
+                         (existing().studentEmail == userEmail() &&
+                          incoming().readByStudent == true &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['readByStudent', 'readAtTimeWib', 'updatedAt']))
+                       );
+
+      allow delete: if isSchoolAdmin() && isValidId(messageId);
+    }
+
+    match /name_correction_requests/{requestId} {
+      allow get: if isVerifiedEmail() && isValidId(requestId) && (
+        isSchoolAdmin() ||
+        userEmail() in existing().adminEmails ||
+        existing().studentEmail == userEmail()
+      );
+
+      allow list: if isVerifiedEmail() && (
+        isBootstrappedAdmin() ||
+        userEmail() in existing().adminEmails ||
+        existing().studentEmail == userEmail()
+      );
+
+      allow create: if isVerifiedEmail() &&
+                       isValidId(requestId) &&
+                       (isSchoolAdmin() || incoming().studentEmail == userEmail()) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().status == 'MENUNGGU' &&
+                       incoming().keys().hasAll([
+                         'studentAccountId', 'currentFullName', 'requestedFullName',
+                         'studentEmail', 'studentNisn', 'className',
+                         'documentType', 'documentPhotoBase64', 'status',
+                         'reviewedByName', 'reviewNote', 'adminEmails',
+                         'createdByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'studentAccountId', 'currentFullName', 'requestedFullName',
+                         'studentEmail', 'studentNisn', 'className',
+                         'documentType', 'documentPhotoBase64', 'status',
+                         'reviewedByName', 'reviewNote', 'adminEmails',
+                         'createdByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidNameCorrectionRequest(incoming());
+
+      allow update: if isSchoolAdmin() &&
+                       isValidId(requestId) &&
+                       isValidNameCorrectionRequest(incoming()) &&
+                       incoming().studentAccountId == existing().studentAccountId &&
+                       incoming().studentEmail == existing().studentEmail &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().status in ['DISETUJUI', 'DITOLAK'] &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'status', 'reviewedByName', 'reviewNote', 'updatedAt'
+                       ]);
+
+      allow delete: if isValidId(requestId) && (
+        isSchoolAdmin() ||
+        (isVerifiedEmail() && existing().studentEmail == userEmail() && existing().status == 'MENUNGGU')
+      );
+    }
+
+    match /face_devices/{deviceId} {
+      allow get: if isVerifiedEmail() && isValidId(deviceId) && (
+        isSchoolAdmin() ||
+        userEmail() in existing().adminEmails
+      );
+
+      allow list: if isVerifiedEmail() && (
+        isBootstrappedAdmin() ||
+        userEmail() in existing().adminEmails
+      );
+
+      allow create: if isSchoolAdmin() &&
+                       isValidId(deviceId) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'name', 'deviceCode', 'protocol', 'locationLabel', 'endpointUrl',
+                         'authTokenHash', 'tokenHint', 'directionMode', 'autoRecordAttendance',
+                         'autoEnrollFace', 'active', 'onlineStatus', 'lastHeartbeatWib',
+                         'lastEventSummary', 'adminEmails', 'createdByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'name', 'deviceCode', 'protocol', 'locationLabel', 'endpointUrl',
+                         'authTokenHash', 'tokenHint', 'directionMode', 'autoRecordAttendance',
+                         'autoEnrollFace', 'active', 'onlineStatus', 'lastHeartbeatWib',
+                         'lastEventSummary', 'adminEmails', 'createdByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidFaceDevice(incoming());
+
+      allow update: if isSchoolAdmin() &&
+                       isValidId(deviceId) &&
+                       isValidFaceDevice(incoming()) &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'deviceCode', 'protocol', 'locationLabel', 'endpointUrl',
+                         'authTokenHash', 'tokenHint', 'directionMode', 'autoRecordAttendance',
+                         'autoEnrollFace', 'active', 'onlineStatus', 'lastHeartbeatWib',
+                         'lastEventSummary', 'adminEmails', 'updatedAt'
+                       ]);
+
+      allow delete: if isSchoolAdmin() && isValidId(deviceId);
+    }
+
+    match /device_scan_events/{eventId} {
+      allow get: if isVerifiedEmail() && isValidId(eventId) && (
+        isSchoolAdmin() ||
+        userEmail() in existing().adminEmails
+      );
+
+      allow list: if isVerifiedEmail() && (
+        isBootstrappedAdmin() ||
+        userEmail() in existing().adminEmails
+      );
+
+      allow create: if isSchoolAdmin() &&
+                       isValidId(eventId) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'deviceId', 'deviceName', 'eventType', 'studentNisn', 'studentAccountId',
+                         'studentName', 'className', 'direction', 'confidenceScore',
+                         'eventTimeWib', 'dateKey', 'processStatus', 'processMessage',
+                         'sourceProtocol', 'adminEmails', 'createdByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'deviceId', 'deviceName', 'eventType', 'studentNisn', 'studentAccountId',
+                         'studentName', 'className', 'direction', 'confidenceScore',
+                         'facePhotoBase64', 'faceEmbedding', 'eventTimeWib', 'dateKey',
+                         'processStatus', 'processMessage', 'sourceProtocol', 'adminEmails',
+                         'createdByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidDeviceFaceEvent(incoming());
+
+      allow update: if isSchoolAdmin() &&
+                       isValidId(eventId) &&
+                       isValidDeviceFaceEvent(incoming()) &&
+                       incoming().deviceId == existing().deviceId &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'studentAccountId', 'studentName', 'className', 'processStatus',
+                         'processMessage', 'updatedAt'
+                       ]);
+
+      allow delete: if isSchoolAdmin() && isValidId(eventId);
+    }
+
+    match /library_books/{bookId} {
+      allow get: if isVerifiedEmail() && isValidId(bookId) && (
+        isSchoolAdmin() ||
+        isSchoolLibrary() ||
+        userEmail() in existing().adminEmails ||
+        userEmail() in existing().libraryEmails ||
+        (existing().schoolId == 'main' && existing().active == true)
+      );
+
+      allow list: if isVerifiedEmail() && (
+        isBootstrappedAdmin() ||
+        userEmail() in existing().adminEmails ||
+        userEmail() in existing().libraryEmails ||
+        (existing().schoolId == 'main' && existing().active == true)
+      );
+
+      allow create: if (isSchoolAdmin() || isSchoolLibrary()) &&
+                       isValidId(bookId) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'bookCode', 'title', 'publisher', 'stock', 'active', 'schoolId',
+                         'libraryEmails', 'adminEmails', 'createdByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'bookCode', 'title', 'publisher', 'stock', 'active', 'schoolId',
+                         'libraryEmails', 'adminEmails', 'createdByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidLibraryBook(incoming());
+
+      allow update: if (isSchoolAdmin() || isSchoolLibrary()) &&
+                       isValidId(bookId) &&
+                       isValidLibraryBook(incoming()) &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().schoolId == existing().schoolId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'bookCode', 'title', 'publisher', 'stock', 'active',
+                         'libraryEmails', 'adminEmails', 'updatedAt'
+                       ]);
+
+      allow delete: if (isSchoolAdmin() || isSchoolLibrary()) && isValidId(bookId);
+    }
+
+    match /book_loans/{loanId} {
+      allow get: if isVerifiedEmail() && isValidId(loanId) && (
+        isSchoolAdmin() ||
+        isSchoolLibrary() ||
+        userEmail() in existing().adminEmails ||
+        userEmail() in existing().libraryEmails ||
+        existing().studentEmail == userEmail()
+      );
+
+      allow list: if isVerifiedEmail() && (
+        isBootstrappedAdmin() ||
+        userEmail() in existing().adminEmails ||
+        userEmail() in existing().libraryEmails ||
+        existing().studentEmail == userEmail()
+      );
+
+      allow create: if isVerifiedEmail() &&
+                       isValidId(loanId) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       exists(/databases/$(database)/documents/library_books/$(incoming().bookId)) &&
+                       (
+                         (incoming().studentEmail == userEmail() &&
+                          incoming().status == 'MENUNGGU' &&
+                          incoming().bookTaken == false &&
+                          incoming().bookReturned == false) ||
+                         isSchoolAdmin() ||
+                         isSchoolLibrary()
+                       ) &&
+                       incoming().keys().hasAll([
+                         'bookId', 'bookCode', 'bookTitle', 'bookPublisher',
+                         'studentAccountId', 'studentName', 'studentEmail', 'studentNisn', 'className',
+                         'loanDateKey', 'loanTimeWib', 'monthKey', 'borrowNote', 'status',
+                         'bookTaken', 'takenDateKey', 'takenTimeWib',
+                         'bookReturned', 'returnedDateKey', 'returnedTimeWib',
+                         'reviewedByName', 'reviewNote', 'returnedConfirmedByName',
+                         'libraryEmails', 'adminEmails', 'createdByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'bookId', 'bookCode', 'bookTitle', 'bookPublisher',
+                         'studentAccountId', 'studentName', 'studentEmail', 'studentNisn', 'className',
+                         'loanDateKey', 'loanTimeWib', 'monthKey', 'borrowNote', 'status',
+                         'bookTaken', 'takenDateKey', 'takenTimeWib',
+                         'bookReturned', 'returnedDateKey', 'returnedTimeWib',
+                         'reviewedByName', 'reviewNote', 'returnedConfirmedByName',
+                         'libraryEmails', 'adminEmails', 'createdByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidBookLoan(incoming());
+
+      allow update: if isVerifiedEmail() &&
+                       isValidId(loanId) &&
+                       isValidBookLoan(incoming()) &&
+                       incoming().bookId == existing().bookId &&
+                       incoming().studentAccountId == existing().studentAccountId &&
+                       incoming().studentEmail == existing().studentEmail &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isSchoolAdmin() ||
+                         (isSchoolLibrary() &&
+                          !(existing().status in ['DIKEMBALIKAN', 'DITOLAK']) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'bookTaken', 'takenDateKey', 'takenTimeWib',
+                            'bookReturned', 'returnedDateKey', 'returnedTimeWib',
+                            'reviewedByName', 'reviewNote', 'returnedConfirmedByName', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if isValidId(loanId) && (
+        isSchoolAdmin() ||
+        isSchoolLibrary() ||
+        (isVerifiedEmail() && existing().studentEmail == userEmail() && existing().status == 'MENUNGGU')
+      );
+    }
+  }
+}
